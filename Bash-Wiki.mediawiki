@@ -1,0 +1,445 @@
+== Linux/General ==
+
+=== Quick Checks ===
+
+EA4, cPanel only:
+Checks for OOM Killer notifications and Apache and PHP-FPM configurations limits errors:
+
+<pre>hostname;date;echo "";grep Kill /var/log/messages|tail -n6;echo "";grep max /opt/cpanel/ea-php*/root/usr/var/log/php-fpm/error.log|tail -n4;echo "";grep MaxRequestWorkers /var/log/apache2/error_log|tail -n4</pre>
+
+Auto finds the site with the most traffic and then checks out the domlogs for you:
+<pre>(DATE="$(date +"%d/%b/%Y")";BUSYSITE="$(grep -s "$DATE" /usr/local/apache/logs/domlogs/*|grep GET|awk '{print $1}'|cut -d':' -f1|sort |uniq -c|sort -n|tail -n1|awk '{print $2}')";echo "";echo "Checking $BUSYSITE traffic on $DATE:";echo "";echo "URL's with the most POST requests:";grep -s "$DATE" $BUSYSITE|grep POST|awk '{print $7}'|sort |uniq -c|sort -n|tail -n5;echo "";echo "IP's making those POST requests:";grep -s "$DATE" $BUSYSITE|grep POST|awk '{print $1}'|sort |uniq -c|sort -n|tail -n5;echo "";echo "URL's with the most GET requests:";grep -s "$DATE" $BUSYSITE|grep GET|awk '{print $7}'|sort |uniq -c|sort -n|tail -n5;echo "";echo "IP's making those GET requests:";grep -s "$DATE" $BUSYSITE|grep GET|awk '{print $1}'|sort |uniq -c|sort -n|tail -n5;echo "")</pre>
+
+You can manually set the domlog though:
+<pre>(BUSYSITE="/usr/local/apache/logs/domlogs/$DOMAIN.TLD-ssl_log")</pre>
+
+and then check that domain's domlogs:
+<pre>(DATE="$(date +"%d/%b/%Y")";echo "";echo "Checking $BUSYSITE traffic on $DATE:";echo "";echo "URL's with the most POST requests:";grep -s "$DATE" $BUSYSITE|grep POST|awk '{print $7}'|sort |uniq -c|sort -n|tail -n5;echo "";echo "IP's making those POST requests:";grep -s "$DATE" $BUSYSITE|grep POST|awk '{print $1}'|sort |uniq -c|sort -n|tail -n5;echo "";echo "URL's with the most GET requests:";grep -s "$DATE" $BUSYSITE|grep GET|awk '{print $7}'|sort |uniq -c|sort -n|tail -n5;echo "";echo "IP's making those GET requests:";grep -s "$DATE" $BUSYSITE|grep GET|awk '{print $1}'|sort |uniq -c|sort -n|tail -n5;echo "")</pre>
+
+=== Stats script ===
+
+Can be found here as well: http://scripts.scriptkiddie.tech/bash/stats/ Also, probably not a great idea to run on a loaded box.
+
+09/06/2018 - Update: This is pretty outdated at this point. I have an updated script here: https://git.liquidweb.com/jmaul/one_liners/tree/master/sstatus
+<div class="toccolours mw-collapsible mw-collapsed">
+stats.sh:
+<div class="mw-collapsible-content">
+<pre>#!/bin/bash
+# To use this script:
+#   $bash < <(curl http://scriptkiddie.rip/scripts/bash/stats.v1.2)
+# Or
+#   $wget http://scriptkiddie.tech/scripts/bash/stats.v1.2
+# Referenced files
+ HOST=$(echo "Hostname: ";hostname)
+ OS=$(cat /etc/redhat-release|sed -r 's/^([^ ]+)\ [^0-9]+([0-9.]+).+$/\1\ \2/')
+ CPV=$(echo "cPanel: ";cat /usr/local/cpanel/version)
+ APV=$(httpd -v|head -n1|awk '{print$3}'|sed -r 's/\//\ /')
+ EA3H=$(echo -n 'Handler: ';/usr/local/cpanel/bin/rebuild_phpconf --current|grep 'PHP5'|awk '{print$3}')
+ EA4H=$(echo -n 'Primary Handler: '; def_handler=$(/usr/local/cpanel/bin/rebuild_phpconf --current|egrep '^DEFAULT'|awk '{print$NF}');/usr/local/cpanel/bin/rebuild_phpconf --current|egrep "^${def_handler}"|awk '{print$3}')
+ MPM=$(httpd -V|egrep '^Server MPM'|sed -r 's/^[^M]+([^:]+:)[^a-zA-Z]+(.+)$/\1 \2/')
+ PHPV=$(php -v|head -n1|awk '{print$1" "$2}')
+ MSQV=$(mysql -V|sed -r 's/^([^ ]+)([^0-9.]+([0-9.]+)){2}.+$/\1\ \3/')
+ CPUS=$(echo "CPU(s): ";grep --count ^processor /proc/cpuinfo)
+ TMEM=$(echo "Total Mem: ";free -m|awk '{print$2}'|sed -n '2 p'|sed "s/$/MB/")
+ KBUF=$(grep key_buffer /etc/my.cnf)
+ IBUF=$(grep innodb_buffer_pool_size /etc/my.cnf)
+ MEML=$(cat `php -i|grep "Loaded Configuration File"|awk '{print$5}'|head -1`| grep memory_limit)
+ LCML=$(php -i|grep "Loaded Configuration File"|awk '{print$5}'|head -1)
+ AGCF=$(cat /usr/local/apache/conf/includes/pre_virtualhost_global.conf)
+ A1CF=$(cat /usr/local/apache/conf/includes/pre_virtualhost_1.conf)
+ A2CF=$(cat /usr/local/apache/conf/includes/pre_virtualhost_2.conf)
+
+# Font colors and formatting. You can change these to whatever colors you want. Check out http://misc.flogisoft.com/bash/tip_colors_and_formatting for a good list.
+ LRED='\e[91m' #Light Red
+ LCYA='\e[96m' #Light Cyan
+ LYEL='\e[93m' #Light Yellow
+ LGRE='\e[92m' #Light Green
+ LMAG='\e[95m' #Light Magenta
+ LBLU='\e[94m' #Light Blue
+ BLUB='\e[44m' #Blue background
+ BOLD='\e[1m'  #Bold Font
+ NC='\e[0m'    #Reset to normal, uncolored font
+
+# Checks for the hostname, the OS version, cPanel version, Easy Apache version, and whether it's EA3 or EA4.
+ echo ""
+ echo "Checking the current server configurations:"
+ echo $HOST|column -t
+ echo $OS|column -t
+ echo $CPV|column -t
+ echo $APV|column -t
+ echo ""
+   if [[ $(httpd -V|egrep "HTTPD_ROOT=\"\/etc\/apache2") ]];
+      then echo -e "${BOLD} ${BLUB}--EasyApache 4 in use--${NC}"; echo $EA4H;
+      else echo -e "${BOLD} ${BLUB}--EasyApache 3 in use--${NC}"; echo $EA3H;
+   fi
+
+# Checks for MPM, PHP version, CPU(s), total memory.
+ echo $MPM|column -t
+ echo $PHPV|column -t
+ echo $CPUS|column -t
+ echo $TMEM|column -t
+
+ echo ""; echo "Checking various memory_limit settings:"
+
+# Checks for memory_limits based on the current loaded php.ini according to php -i and checks to see if there are any custom EA4 .local.ini files.
+ echo -e "Current loaded php.ini file: `echo -e ${LMAG}$LCML`"
+ echo -e $MEML${NC}
+ echo ""
+    
+# For EA4 PHP 5.4
+   if test -e /opt/cpanel/ea-php54/root/etc/php.ini;
+      then  
+         (if test -e /opt/cpanel/ea-php54/root/etc/php.d/local.ini;
+            then echo -e "Limit in ${LRED}/opt/cpanel/ea-php54/root/etc/php.d/local.ini:";
+         fi);
+         (if test -e /opt/cpanel/ea-php54/root/etc/php.d/local.ini;
+            then grep -Hn memory_limit /opt/cpanel/ea-php54/root/etc/php.d/local.ini;
+         fi);
+      echo -e ${NC};
+   fi
+
+# For EA4 PHP 5.5
+   if test -e /opt/cpanel/ea-php55/root/etc/php.ini;
+      then
+         (if test -e /opt/cpanel/ea-php55/root/etc/php.d/local.ini;
+            then echo -e "Limit in ${LCYA}/opt/cpanel/ea-php55/root/etc/php.d/local.ini:";
+         fi);
+         (if test -e /opt/cpanel/ea-php55/root/etc/php.d/local.ini;
+            then grep memory_limit /opt/cpanel/ea-php55/root/etc/php.d/local.ini;
+         fi);
+      echo -e ${NC};
+   fi
+
+# For EA4 PHP 5.6
+   if test -e /opt/cpanel/ea-php56/root/etc/php.ini;
+      then
+         (if test -e /opt/cpanel/ea-php56/root/etc/php.d/local.ini;
+            then echo -e "Limit in ${LYEL}/opt/cpanel/ea-php56/root/etc/php.d/local.ini:";
+         fi);
+         (if test -e /opt/cpanel/ea-php56/root/etc/php.d/local.ini;
+            then grep memory_limit /opt/cpanel/ea-php56/root/etc/php.d/local.ini;
+         fi);
+      echo -e ${NC};
+   fi
+
+# For EA4 PHP 7.0
+   if test -e /opt/cpanel/ea-php70/root/etc/php.ini;
+      then
+         (if test -e /opt/cpanel/ea-php70/root/etc/php.d/local.ini;
+            then echo -e "Limit in ${LGRE}/opt/cpanel/ea-php70/root/etc/php.d/local.ini:";fi);
+         (if test -e /opt/cpanel/ea-php70/root/etc/php.d/local.ini;
+            then grep memory_limit /opt/cpanel/ea-php70/root/etc/php.d/local.ini;fi);
+      echo -e ${NC};
+   fi
+
+# Checks MySQL version and the key_buffer and innodb_buffer sizes, performace schema, and the MySQL storge engines:
+ echo ""; echo "Checking MySQL and current buffers:"
+ echo $MSQV|column -t
+ mysql -V|grep '5.6' &> /dev/null
+   if [ $? == 0 ];
+      then
+         cat /etc/my.cnf |grep perform;
+   fi 
+ echo ""
+ echo "$KBUF"
+ echo ""
+ echo "$IBUF"
+ echo ""
+ echo -e "Checking MySQL storage engines, global status, and max used connections:"$LMAG
+ mysql -e "SELECT engine, count(*) tables, concat(round(sum(table_rows)/1000,2),'K') rows, concat(round(sum(data_length)/(1024*1024),2),'MB') data, concat(round(sum(index_length)/(1024*1024),2),'MB') idx, concat(round(sum(data_length+index_length)/(1024*1024),2),'MB') total_size, round(sum(index_length)/sum(data_length),2) idxfrac FROM information_schema.TABLES GROUP BY engine ORDER BY sum(data_length+index_length) DESC LIMIT 5;" ; mysqladmin stat; mysql -e "SHOW GLOBAL STATUS;"|grep Max_used_
+
+# Menu for pre_virtualhost_global.conf
+
+function apache_confs
+{
+   echo "Do you want to see Apache configurations and connections?"
+   echo " (1) Yup"
+   echo " (2) No thanks"
+   read apache_menu_screen
+
+case $apache_menu_screen in
+   1)
+      echo ""
+   if [ -s /usr/local/apache/conf/includes/pre_virtualhost_global.conf ];
+      then
+         echo -e "Contents of $LBLU/usr/local/apache/conf/includes/pre_virtualhost_global.conf:"
+         echo -e "$AGCF$NC"
+      else
+         :
+   fi
+   if [ -s /usr/local/apache/conf/includes/pre_virtualhost_1.conf ];
+      then
+         echo -e "Contents of $LRED/usr/local/apache/conf/includes/pre_virtualhost_1.conf:"
+         echo -e "$A1CF$NC"
+      else
+         :
+   fi
+   if [ -s /usr/local/apache/conf/includes/pre_virtualhost_2.conf ];
+      then
+         echo -e "Contents of $LMAG/usr/local/apache/conf/includes/pre_virtualhost_2.conf:"
+         echo -e "$A2CF$NC"
+      else
+         :
+   fi
+      echo ""
+      echo "Current connections to port 80 and 443:"
+      netstat -nt 2>/dev/null | egrep ':80|:443'| awk '{print $5}' | awk -F: 'BEGIN { OFS = ":"} {$(NF--)=""; print}' | awk '{print substr($0, 1, length($0)-1)}' | sort | uniq -c | sort -rn | head
+      ;;
+
+   2)
+      ;;
+
+esac
+}
+apache_confs
+
+   echo ""
+
+function mem_check
+{
+   echo "Do you want a memory break down?"
+   echo " (1) Yup"
+   echo " (2) No thanks"
+   read mem_menu_screen
+
+case $mem_menu_screen in
+   1)
+      echo ""
+      echo -e "Processes using swap:"$LMAG 
+      for file in /proc/*/status ; do awk '/VmSwap|Name/{printf $2 " " $3}END{ print ""}' $file; done | sort -k 2 -n -r |head
+      saravg () { sar -$1 |head -3;ls /var/log/sa/sa[0-9]*|xargs -I '{}' sar -$1 -f {}| grep -E -o '(../../....|Average:.*)'; }
+      echo -e $NC
+      echo ""
+      echo -e "Averaged memory and swap usage:"$LRED
+      saravg r
+      echo -e $NC
+      ;;
+
+   2)
+      ;;
+
+esac
+}
+mem_check
+</pre>
+
+</div>
+</div>
+
+=== L.A.M.P. Versions ===
+
+<pre>cat /etc/redhat-release && /usr/local/cpanel/cpanel --version | awk  '/[.*]/' |cut -c 6-20 && exec 3<&1 && bash <&3 <(curl -sq http://layer3.liquidweb.com/serverstats) $Arg all |grep -wi --color 'MySQL Version\|Apache Version\|PHP Version\|PHP handler' && httpd -V |grep 'Server MPM'</pre>
+
+=== Other Miscellaneous Server Info ===
+
+==== IP ====
+
+to get a server's IP(s_, you can use either of the following:
+<pre>ifconfig |grep -e 'inet\ '</pre>
+<pre>/sbin/ifconfig -a|grep 'inet addr:'</pre>
+
+==== DocRoot ====
+
+===== Find a DocRoot =====
+<pre>grep -A5 [USER] /usr/local/apache/conf/httpd.conf|grep -i doc</pre>
+
+===== Changing a DocRoot =====
+
+Per https://www.servint.net/university/article/the-tech-bench-changing-a-document-root-in-cpanel/ :
+
+*Backup /var/cpanel/userdata/USERNAME/DOMAIN.COM
+*Edit the following line to match the new DocRoot:
+<pre>documentroot: /home/USERNAME/public_html</pre>
+*Save your changes then backup the Apache:
+<pre>cp -av /usr/local/apache/conf/httpd.conf{,.$(date +%Y-%m-%d)}</pre>
+*Rebuild Apache conf and restart Apache:
+<pre>/scripts/rebuildhttpdconf
+service httpd restart</pre>
+
+==== Crons ====
+
+To see all the crontabs for all users, you can use the following:
+<pre>for CPUSER in $(ls -1 /var/cpanel/users|tail -n +3); do echo $CPUSER; crontab -l -u $CPUSER; done</pre>
+
+Or alternatively:
+;You would have to run this as root, but:
+<pre>for user in $(cut -f1 -d: /etc/passwd); do crontab -u $user -l; done</pre>
+;which will loop over each user name listing out their crontab. The crontabs are owned by the respective users so you won't be able to see another user's crontab w/o being them or root. Edit if you want to know, which user does a crontab belong to insert - echo $ user
+<pre>for user in $(cut -f1 -d: /etc/passwd); do echo $user; crontab -u $user -l; done</pre>
+
+==== cPanel Version ====
+
+To check cPanel version:
+<pre>/usr/local/cpanel/cpanel -V</pre>
+
+=== Permissions ===
+
+Set files to default (644) and directories to default(755) permissions:
+<pre>find . -type f -exec chmod 644 {} \;</pre>
+<pre>find . -type d -exec chmod 755 {} \;</pre>
+
+=== Full Drive ===
+
+These will look for large files in /home, /var, and /usr which check for large files the users may have, databases, and old/large logs:
+<pre>find /home/* -type f -size +556000 -exec ls -lah '{}' \; | awk '{print $5,$9}' | grep -v virtfs|sort</pre>
+<pre>find /var/* -type f -size +556000 -exec ls -lah '{}' \; | awk '{print $5,$9}' | grep -v virtfs|sort</pre>
+<pre>find /usr/* -type f -size +556000 -exec ls -lah '{}' \; | awk '{print $5,$9}' | grep -v virtfs|sort</pre>
+
+=== Loaded Server Tools ===
+
+Provided by Afortman:
+'''Looks through the domlogs and sorts what IP's are accessing the site and organizes them by 10 minute increments and how many times they requested from the site. Can then be used to grep [IP] /usr/local/apache/domlogs/'''
+<pre>swap_time=`date +%d`/`date +%b`/`date +%Y`:`date +%H`: ; for i in {0..5}; do echo $swap_time$i; done > /tmp/delete_swaptime; for time in `cat /tmp/delete_swaptime`; do echo; echo $time; echo; grep "$time" /usr/local/apache/domlogs/*.* |awk '{print $1}' |sort|uniq -c |sort -rnk1 |head ; done</pre>
+
+<div class="toccolours mw-collapsible mw-collapsed">
+Sample Output:
+<div class="mw-collapsible-content">
+<pre>12/Jul/2016:15:0
+
+
+12/Jul/2016:15:1
+
+
+12/Jul/2016:15:2
+
+
+12/Jul/2016:15:3
+
+     97 /usr/local/apache/domlogs/boompack.com:207.35.91.18
+     94 /usr/local/apache/domlogs/boompack.com:10.20.4.16
+     11 /usr/local/apache/domlogs/boompack.com:66.249.75.241
+      5 /usr/local/apache/domlogs/boompack.com:66.249.75.248
+      4 /usr/local/apache/domlogs/boompack.com:66.249.75.129
+      2 /usr/local/apache/domlogs/boompack.com:207.46.13.160
+      1 /usr/local/apache/domlogs/boompack.com:66.249.66.161
+      1 /usr/local/apache/domlogs/boompack.com:198.16.7.150
+      1 /usr/local/apache/domlogs/boompack.com:157.55.39.34
+      1 /usr/local/apache/domlogs/boompack.com:157.55.39.204
+
+12/Jul/2016:15:4
+
+    285 /usr/local/apache/domlogs/boompack.com:209.121.117.223
+     49 /usr/local/apache/domlogs/boompack.com:106.120.173.120
+     12 /usr/local/apache/domlogs/boompack.com:66.249.75.241
+      3 /usr/local/apache/domlogs/boompack.com:66.249.75.248
+      3 /usr/local/apache/domlogs/boompack.com:157.55.39.192
+      1 /usr/local/apache/domlogs/boompack.com:207.46.13.160
+
+12/Jul/2016:15:5
+
+     54 /usr/local/apache/domlogs/boompack.com:106.120.173.120
+      6 /usr/local/apache/domlogs/boompack.com:66.249.75.248
+      2 /usr/local/apache/domlogs/boompack.com:66.249.75.241
+      2 /usr/local/apache/domlogs/boompack.com:64.228.167.153
+      2 /usr/local/apache/domlogs/boompack.com:157.55.39.192</pre>
+</div>
+</div>
+
+'''Looks through the domlogs and sorts how many times and IP has requested a certain file.'''
+<pre>swap_time=`date +%d`/`date +%b`/`date +%Y`:`date +%H`:; while read dom; do echo "${dom}"; echo "Top POSTS"; grep ${swap_time} /home/domlogs/${dom}|grep POST|sed -r 's/(([0-9]{1,3}\.){3}[0-9]{1,3}).+POST\ ([^? ]+)(\?|\ ).+/\1 \3/g'|sort|uniq -c|sort -rnk1|head; echo -e "\nTop GETS"; grep ${swap_time} /home/domlogs/${dom}|grep GET|sed -r 's/(([0-9]{1,3}\.){3}[0-9]{1,3}).+GET\ ([^? ]+)(\?|\ ).+/\1 \3/g'|sort|uniq -c|sort -rnk1|head; echo; done < <(grep -v '=parked=' /etc/userdatadomains|sed -r "s/^(.*+)\: ([^=]+)=+[^=]+=+([^=]+)=+[^=]+=+([^=]+)=+.*$/\1/g")</pre>
+
+<div class="toccolours mw-collapsible mw-collapsed">
+Sample Output:
+<div class="mw-collapsible-content">
+<pre>boompack.com
+Top POSTS
+
+Top GETS
+    175 209.121.117.223 /wp-content/themes/sommerce/timthumb.php
+      8 106.120.173.120 /product/imprimante-zebra-220xill-usage/
+      8 106.120.173.120 /product/imprimante-zebra-105sl-300dpi-288/
+      7 106.120.173.120 /product/strapex-all-pack-tp202-machine-de-cerclage-strapping-automatique/
+      6 106.120.173.120 /product/polychem-pc600al-machine-de-cerclage-strapping-automatique/
+      6 106.120.173.120 /product/pince-pour-strapping-acier-34/
+      6 106.120.173.120 /product/imprimante-sato-cl-408e-2-374/
+      5 106.120.173.120 /product/imprimante-zebra-140xiiii-plus-usagee-078/
+      5 106.120.173.120 /product/imprimante-zebra-105sl-transfer-thermal-300dpi-307/
+      4 66.249.75.248 /wp-login.php
+</pre>
+</div>
+</div>
+
+Provided by JJ:
+'''Checks number of CPU(s), memory, disk use, Apache version, cPanel or Plesk, MPM, MySQL version, PHP handler (EA4 and 3), PHP version, and OS:'''
+<pre>echo Proc: $(grep -c proc /proc/cpuinfo); free -m | awk '/Mem/ {print $1,$2}'; df -h; httpd -V |grep -E '(n|MPM)[:_]'; mysql -V; /usr/local/cpanel/bin/rebuild_phpconf --current; php -v; cat /etc/redhat-release</pre>
+
+'''Checks ps fauxww memory and CPU use per user:'''
+<pre>ps fauxww|awk 'NR==1{print $1,$4,$3;next}{mem[$1]+=$4}{cpu[$1]+=$3}END{for(i in mem){print i,mem[i],cpu[i];}}'|column -t|grep -Ev '(0[ ]*0$)'</pre>
+
+<div class="toccolours mw-collapsible mw-collapsed">
+Sample Output:
+<div class="mw-collapsible-content">
+<pre>USER      %MEM  %CPU
+dovecot   0.1   0
+systuser  1.8   0
+polkitd   0.1   0
+named     0.2   0
+nobody    4.5   0
+nscd      0.2   0
+dovenull  0.4   0
+mysql     9.1   0
+root      18.2  0.4
+</pre>
+</div>
+</div>
+
+'''Checks for current connections to port 80 and 443:'''
+<pre>netstat -nt 2>/dev/null | egrep ':80|:443'| awk '{print $5}' | awk -F: 'BEGIN { OFS = ":"} {$(NF--)=""; print}' | awk '{print substr($0, 1, length($0)-1)}' | sort | uniq -c | sort -rn | head</pre>
+
+'''Checks some key Apache confs:'''
+<pre>grep -E '(Max[CRK]|ServerL|Keep)' /usr/local/apache/conf/httpd.conf || echo UNSET</pre>
+
+'''Adds “saravg” function which shows the daily averages. Flags can be declared with just the flag, no dash:'''
+<pre>saravg () { sar -$1 |head -3;ls /var/log/sa/sa[0-9]*|xargs -I '{}' sar -$1 -f {}| grep -E -o '(../../....|Average:.*)'; }</pre>
+
+'''Check what is using swap:'''
+<pre>for file in /proc/*/status ; do awk '/VmSwap|Name/{printf $2 " " $3}END{ print ""}' $file; done | sort -k 2 -n -r |head</pre>
+
+<div class="toccolours mw-collapsible mw-collapsed">
+Sample Output:
+<div class="mw-collapsible-content">
+<pre>
+mysqld 73252 kB
+named 27712 kB
+sonarpush 12640 kB
+tuned 10240 kB
+polkitd 6196 kB
+exim 3532 kB
+systemd-journal 2860 kB
+systemd-logind 2344 kB
+bash 1536 kB
+bash 1444 kB
+</pre>
+</div>
+</div>
+
+Undefined:
+<pre>grep -c $(date +"%d/%b/%Y") $(find /usr/local/apache/domlogs/*/ -maxdepth 1 -type f) |grep :.. |sort -t: -rnk2 |head</pre>
+<pre>|cut -d' ' -f1 |sort |uniq -c |sort -nr | head</pre>
+<pre>|cut -d' ' -f7 |sort |uniq -c |sort -nr | head</pre>
+<pre>alias duf='du -sk * 2>/dev/null| sort -nr | perl -ne '\''($s,$f)=split(m{\t});for (qw(K M G)) {if($s<1024) {printf("%.1f",$s);print "$_\t$f"; last};$s=$s/1024}'\'</pre>
+<div class="toccolours mw-collapsible mw-collapsed">
+Sample Output:
+<div class="mw-collapsible-content">
+<pre>
+[root@host2 ~]# duf
+105.0M	firefox
+1.6M	projects
+192.0K	tmp
+68.0K	index.html?scene=2
+40.0K	php.ini.orig
+40.0K	php.ini.new
+20.0K	license.txt
+12.0K	cpanel3-skel
+8.0K	readme.html
+8.0K	preEA.jmaul.2016-08-25-23:15
+4.0K	xmlrpc.php
+4.0K	test.txt
+4.0K	perl5
+4.0K	mysql.stats
+4.0K	loadcommand.txt
+4.0K	index.php
+</pre>
+</div>
+</div>
+
